@@ -162,8 +162,20 @@ removes the GPIO2 strapping-pin nuisance during USB flashing.
 - The DIP switches (the 5-way block in the middle of the board) connect pull-up
   resistors to some of these lines. trombik's notes say **the `DATA3` and
   `CMD` switches must be ON for the SD card to work**. A community ESPHome
-  config for the V2.2 board uses switches **1, 2, 3 ON and 4, 5 OFF**. Record
-  the real silkscreen labels and working positions here at bring-up.
+  config for the V2.2 board uses switches **1, 2, 3 ON and 4, 5 OFF**.
+- **This board's DIP switches, as read by the user on 2026-12-18 [confirmed]**
+  (silkscreen label → position, in the order the user listed them):
+  - `IO13 KEY2` → ON. Connects GPIO13 to the KEY2 button. Must stay ON:
+    the firmware uses KEY2.
+  - `IO13 DATA3` → ON. Connects GPIO13 to the SD card's DAT3 line and its
+    pull-up. Harmless with no card fitted.
+  - `IO15 CMD` → OFF. Connects GPIO15 to the SD card's CMD line.
+  - `IO13 MTCK` → OFF. Connects GPIO13 to the JTAG debug clock-in (MTCK).
+  - `IO15 MTDO` → OFF. Connects GPIO15 to the JTAG data-out (MTDO).
+  This is the board as shipped and as it has run in the bedroom. With both
+  IO15 switches OFF, GPIO15 is attached to nothing through this block. It is
+  still a strapping pin: its level at reset decides whether the boot ROM
+  prints its log.
 - **The 64 GB card from the old phone will be SDXC, formatted exFAT or as an
   Android "adopted" encrypted volume.** The Arduino SD_MMC library mounts FAT32
   reliably. exFAT depends on a FatFs build option we should not rely on. So:
