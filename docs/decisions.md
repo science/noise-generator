@@ -158,6 +158,28 @@ Consequences:
   Every connect outcome is logged to a restart-surviving log
   (`docs/runbooks/flash.md`, "Reading the event log remotely").
 
+**Update 2026-12-18: coexistence is a framework-configuration problem, and
+it is solvable.** The `coexspike` firmware (Wi-Fi joined, a TCP status port
+polled once a second from bambam, A2DP streaming silence to the desk
+R1280DBs) ran 5.5 minutes on each of two builds of the same source. Internal
+RAM, stock prebuilt Arduino framework vs the framework recompiled from
+ESP-IDF 5.5.5 with `firmware/sdkconfig.coex_tuned` (PSRAM declared;
+Bluedroid, Wi-Fi and lwIP allocate from PSRAM first; fewer Wi-Fi buffers;
+HFP/SPP/GOEP/cover art/BluFi/GATT client off):
+
+- after Bluetooth starts: 68 KB stock, 106 KB tuned;
+- steady with both radios streaming: 52 KB stock, 100 KB tuned;
+- lowest all run: 35 KB stock, 97 KB tuned;
+- smallest "largest free block": 31 KB stock, 91 KB tuned.
+
+PSRAM absorbed about 55 KB. Audio rate (about 43,300 frames/s), link
+stability (no disconnects) and polls (277/278) were the same. The tuned
+build is also 6.7 points smaller in flash (85.0% to 78.3% of a slot). Not
+yet tested: an overnight soak, and the real app (synth, OTA, log server) on
+the tuned framework. Building against it means every env should share one
+`custom_sdkconfig`: the recompile replaces the shared framework package, and
+any env without it triggers a full reinstall of the stock one.
+
 ## D3 — Sound source: synthesize on the device; SD-card files are an optional later phase
 
 Recorded 2026-11-13.
