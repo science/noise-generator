@@ -93,7 +93,7 @@ void setup() {
     }
     a2dp.set_local_name("noise-coexspike");
     a2dp.set_on_connection_state_changed(onConnectionState);
-    a2dp.set_auto_reconnect(sinkAddr);
+    a2dp.set_auto_reconnect(sinkAddr, 1000000);  // effectively never give up, as the app does
     a2dp.set_data_callback_in_frames(silence);
     a2dp.start();
     heapLine("bluetooth started");
