@@ -84,8 +84,18 @@ Public repo `science/noise-generator`, Apache-2.0.
   On the bench: /status in ~0.1 s, 30/30 rapid polls, malformed requests
   answered 400. HA's sensors are live (`sensor.bedside_temperature_f`).
   **Not yet verified:** an overnight soak with Wi-Fi on while streaming to
-  the bedroom R2000DB. The board's IP is a DHCP lease; it needs a
-  reservation on the router (HA's poll and OTA both use it).
+  the bedroom R2000DB. The board's IP is now a reserved static lease
+  (`NOISE_IP` in `firmware/.env`).
+- 2026-12-18 ~21:10: **v0.4.1 OTA'd in the bedroom** (44 s upload). The
+  board had joined the upstairs AP (first match in channel order: -88 dBm,
+  1 Mbps, 81% retries); it now scans all channels and takes the strongest,
+  and landed on the downstairs AP at -56 dBm. After the reboot the speaker
+  gave 24 page no-answers (~4 min) before it connected: the speaker, not the
+  board, was unreachable. HA re-polls up to 3x after a failed poll. The DS18B20
+  hangs free near the user's head; it settled at 62.7 F against a household
+  thermometer's 63 F (an ice-point check is the proper calibration).
+  **First overnight with Wi-Fi + A2DP together: check uptime, drops and the
+  RAM low water in the morning before changing anything.**
 
 ## Toolchain — always through the wrappers
 
