@@ -35,8 +35,8 @@ Public repo `science/noise-generator`, Apache-2.0.
 - 2026-11-13: the board is on `/dev/ttyUSB0` (CP2102; the first cable was
   data-dead). ESP32-D0WD-V3 rev 3.1, 4 MB flash. The stock firmware is backed
   up and verified in `backup/`. Next: flash the probe, with the user's OK.
-  The SD card is optional. The HA integration method (D4) is deferred by the
-  user; do not push MQTT or a web API until it is discussed.
+  The SD card is optional. (D4 was deferred here; decided 2026-12-18, see
+  below.)
 - 2026-11-13: probe → all six keys work, ES8388 v1, PSRAM 4 MB. `NoiseSynth`
   (white/pink/brown/deep brown) and `Gain` (volume curve, fades, ceiling) are
   written test-first (41 native tests). The `bttest` env streams them over
@@ -74,6 +74,18 @@ Public repo `science/noise-generator`, Apache-2.0.
   remote-log path is bench-verified only. Still unverified on-device: the
   09:00 fade-out, the 15:00 quiet restart and the KEY1 lockout. Ask how the
   night went before changing anything.
+- 2026-12-18: **v0.4.0 (`fw-v0.4.0`): Wi-Fi stays up alongside Bluetooth,
+  a bedside DS18B20, and `GET /status` for Home Assistant (D4, HA pulls every
+  5 min).** All ESP32 envs now build on a framework recompiled from ESP-IDF
+  with `firmware/sdkconfig.board` (radio buffers in PSRAM, unused Bluetooth
+  profiles off). Measured with Wi-Fi + A2DP streaming (D2 update): internal
+  RAM minimum 97 KB, against 35 KB on the stock framework. The DS18B20 is
+  on the header: data IO22, VCC 3V, GND (its breakout has the pull-up).
+  On the bench: /status in ~0.1 s, 30/30 rapid polls, malformed requests
+  answered 400. HA's sensors are live (`sensor.bedside_temperature_f`).
+  **Not yet verified:** an overnight soak with Wi-Fi on while streaming to
+  the bedroom R2000DB. The board's IP is a DHCP lease; it needs a
+  reservation on the router (HA's poll and OTA both use it).
 
 ## Toolchain — always through the wrappers
 
@@ -124,8 +136,9 @@ regression test.
   `libcheck` (compile-only link test of the shipping libraries and the flash
   budget; never flash it) and `native` (host tests). Phases add `app` and
   `app_ota`.
-- **Flash budget:** the app is 90.9% of a 1.9 MB OTA slot at v0.3.1, which
-  leaves about 175 KB. Levers if it runs out are in the plan's flash-budget
+- **Flash budget:** the app is 85.0% of a 1.9 MB OTA slot at v0.4.0 (the
+  tuned framework is smaller than stock: 90.9% at v0.3.1), which leaves
+  about 290 KB. Levers if it runs out are in the plan's flash-budget
   note. An SD card does not help: code runs only from internal flash.
 - (History) A2DP + Wi-Fi + MQTT alone use 85% of a 1.9 MB
   OTA slot (`docs/plans/implementation-plan.md`, "Known constraint"). Check the `Flash:` line after
@@ -146,6 +159,19 @@ regression test.
   `BT_SINK_ADDR`. Keys: KEY1 play/stop, KEY3 type, KEY5/6 volume, KEY4
   status. **Never call `a2dp.set_volume()`.** It changes the speaker's own
   volume via AVRCP (D2).
+- `firmware/lib/Ds18b20/`, `TempTracker/`, `HttpTiny/`, `StatusJson/` —
+  the v0.4.0 bedside temperature and `GET /status` (D4): scratchpad decode +
+  CRC, last-good-value tracking, request-line routing, the JSON document.
+- `firmware/src/tempprobe/` (silent DS18B20 check) and
+  `firmware/src/coexspike/` (Wi-Fi + A2DP silence to `BT_SINK_ADDR_DESK`,
+  heap report) — bench tools.
+- **`firmware/sdkconfig.board`** — ESP-IDF settings every ESP32 env builds
+  with (`custom_sdkconfig`, "hybrid compile"). Changing it recompiles the
+  framework (~3 min) and replaces the shared framework package: never run
+  two builds with different settings at once. **IRAM is nearly full**: the
+  file moves some libc groups out of IRAM. Do not declare chip revision 3
+  to save more: that moved `memset` to flash and the board crash-looped at
+  boot (2026-12-18).
 - `firmware/load_env.py` + `firmware/.env` (gitignored) — site values as
   build macros. See `.env.example`.
 
@@ -158,9 +184,11 @@ regression test.
   the SD card is optional.
 - **Only the original ESP32 can be a Bluetooth audio *source*.** S3/C3/C6 lack
   Bluetooth Classic. Don't "upgrade" the chip.
-- **Wi-Fi + A2DP coexistence is unproven for us.** Espressif says it is
-  supported. The ESP32-A2DP author says it isn't. Phase 2's overnight soak
-  decides it (D2), and analog line-out is the fallback.
+- **Wi-Fi + A2DP coexistence works on the tuned framework** (2026-12-18,
+  5.5 min bench run each way: no drops, 97 KB internal RAM minimum; stock
+  dipped to 35 KB). An overnight soak in the bedroom is still owed (D2).
+- **Header pins usable for add-ons:** IO21 (amp enable — leave it),
+  IO22 (DS18B20 data), IO19, IO23, IO18, IO5. More in `docs/hardware.md`.
 - **Two micro-USB ports:** UART (data, `/dev/ttyUSB0`) and POWER (no data).
 - GPIO0, 2 and 12 are strapping pins (0 = I2S MCLK, 2 = SD D0, 12 = aux
   detect). If USB flashing fails to connect, hold BOOT and tap RST, or pull

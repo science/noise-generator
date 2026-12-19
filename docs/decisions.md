@@ -231,7 +231,43 @@ Files loop with a short crossfade so the seam is inaudible.
 we can measure its spectrum and tune the synth's "brown" preset to match. The
 first night on the new device would then sound like the old one.
 
-## D4 — Home Assistant integration — DEFERRED, to discuss after Phase 0
+## D4 — Home Assistant integration — DECIDED 2026-12-18: HA pulls a read-only GET /status
+
+**Decision (user, 2026-12-18).** Home Assistant polls the board; the board
+never connects to HA. The board answers `GET /status` (JSON) and `GET /log`
+(the event log, plain text) on port 80 to any caller, with no credentials,
+and changes nothing in response to any request. HA reads it every 5 minutes
+(`config/packages/bedroom_noise.yaml` in the home-assistant repo).
+
+**Why pull, not push.** The user weighed board-to-HA (an HTTP POST with a
+key baked into firmware) against HA-to-board. Pull won on two counts:
+- HA is the thing to protect. If HA reaches out, there is no new inbound
+  path into HA and no HA credential on a device in a bedroom (in a public
+  repo's firmware). The board's endpoint is read-only, so anyone on the LAN
+  can learn the bedside temperature and noise state, nothing more.
+- On the board, answering a request is cheap: a `WiFiServer` polled from
+  `loop()`, a 255-char request-line buffer, a 1 s deadline per client, one
+  ~450-byte JSON document built into a static buffer. A push would need an
+  HTTP client, TLS or a shared secret, retry/backoff, and still the Wi-Fi.
+
+**What the board guarantees** (pure logic, host-tested):
+- `HttpTiny` parses only the request line: three tokens, upper-case method,
+  `/`-rooted target, `HTTP/1.x`. Anything else is 400; methods other than GET
+  and HEAD are 405; unknown paths 404. Headers are read and discarded.
+- `StatusJson` never emits NaN or Infinity (non-finite → `null`), escapes
+  every string, and writes all or nothing.
+- `TempTracker` keeps the last good reading and its age; `fresh` (read in the
+  last 2 minutes) is what HA requires before it records a temperature.
+
+**What HA guarantees.** It does not trust the board: every template guards
+the shape and type of `value_json` and makes the entity unavailable on
+anything unexpected (`scripts/check_bedroom_noise_guards.py` there renders
+the templates against 27 poisoned inputs in live HA).
+
+**Not decided here:** control from HA (schedule, on/off, tone, volume).
+The endpoint is read-only by design; control is a separate discussion.
+
+### Earlier status (2026-11-13): deferred
 
 **Status (2026-11-13): postponed by the user.** Their view is that their
 requirements call for neither a message broker nor a web API. They think the
