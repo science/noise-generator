@@ -5,12 +5,6 @@
 
 # PSRAM on (the esp32dev board definition says no PSRAM; this board has 4 MB).
 CONFIG_SPIRAM=y
-# This chip is ESP32-D0WD-V3 rev v3.1 (esptool, 2026-11-13). Rev 3 fixed the
-# PSRAM cache bug, so declaring it drops the rev-1 workaround: no C library
-# copied into IRAM, normal atomic instructions. Without this the v0.4.0 app
-# overflowed IRAM by ~1 KB. An image built this way will not boot on a
-# pre-rev-3 chip.
-CONFIG_ESP32_REV_MIN_3=y
 # Let Bluedroid, Wi-Fi and lwIP take their dynamic buffers from PSRAM first.
 CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
@@ -26,3 +20,17 @@ CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
 # CONFIG_BT_AVRCP_CT_COVER_ART_ENABLED is not set
 # CONFIG_BT_BLE_BLUFI_ENABLE is not set
 # CONFIG_BT_GATTC_ENABLE is not set
+
+# IRAM (instruction RAM, ~128 KB) is tight: v0.4.0 (OneWire's bit timing
+# must live there) overflowed it by ~1 KB. Freed here, safely for THIS chip:
+# - the rev-1 PSRAM cache workaround copies newlib function groups into IRAM.
+#   The chip is rev v3.1, which does not have that bug, so the groups below
+#   can run from flash. Memory/string/char/setjmp/math stay in IRAM: early
+#   boot calls memset with flash access off (declaring rev 3 instead moved
+#   memset to flash and crash-looped at boot, 2026-12-18).
+# CONFIG_SPIRAM_CACHE_LIBIO_IN_IRAM is not set
+# CONFIG_SPIRAM_CACHE_LIBTIME_IN_IRAM is not set
+# CONFIG_SPIRAM_CACHE_LIBNUMPARSER_IN_IRAM is not set
+# CONFIG_SPIRAM_CACHE_LIBRAND_IN_IRAM is not set
+# - the firmware never uses I2S (audio goes out over Bluetooth).
+# CONFIG_I2S_ISR_IRAM_SAFE is not set

@@ -637,6 +637,10 @@ void markValidIfDue() {
 
 // --- OTA window ----------------------------------------------------------------
 // Returns true if KEY1 ended the window (the press then counts as START).
+// Defined further down; also serviced during the OTA window.
+void tempTick(uint32_t now);
+void httpTick(uint32_t now);
+
 bool runOtaWindow() {
     ArduinoOTA.setHostname("bedroom-noise");
     ArduinoOTA.setPassword(OTA_PASSWORD);
@@ -668,6 +672,8 @@ bool runOtaWindow() {
         if (key) handleSettingKey(key);
         saveSettingsIfDue();
         markValidIfDue();
+        tempTick(millis());  // /status stays answerable during the window
+        httpTick(millis());
         if (millis() - lastNote > 60000) {
             lastNote = millis();
             Serial.printf("[ota] window: %lu min left | link=%s | heap %u KB (min %u)\n",
