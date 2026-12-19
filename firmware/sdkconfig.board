@@ -1,9 +1,16 @@
-# ESP-IDF settings for the coexspike_tuned env (platformio.ini custom_sdkconfig).
+# ESP-IDF settings for every ESP32 env (platformio.ini [esp32_common]: the
+# Arduino framework is recompiled from ESP-IDF with these; "hybrid compile").
 # Read from a file because the "is not set" form starts with '#', which an
 # inline platformio.ini value would treat as a comment and drop.
 
 # PSRAM on (the esp32dev board definition says no PSRAM; this board has 4 MB).
 CONFIG_SPIRAM=y
+# This chip is ESP32-D0WD-V3 rev v3.1 (esptool, 2026-11-13). Rev 3 fixed the
+# PSRAM cache bug, so declaring it drops the rev-1 workaround: no C library
+# copied into IRAM, normal atomic instructions. Without this the v0.4.0 app
+# overflowed IRAM by ~1 KB. An image built this way will not boot on a
+# pre-rev-3 chip.
+CONFIG_ESP32_REV_MIN_3=y
 # Let Bluedroid, Wi-Fi and lwIP take their dynamic buffers from PSRAM first.
 CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y

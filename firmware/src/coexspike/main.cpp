@@ -1,11 +1,9 @@
 // coexspike — can Wi-Fi and Bluetooth audio run together on this board?
 //
 // Measures internal RAM while BOTH radios are up, the thing v0.2.0 found too
-// tight (37 KB free, 17 KB lowest). The same source builds twice:
-//   coexspike        — the stock prebuilt Arduino framework (baseline)
-//   coexspike_tuned  — the framework recompiled with a custom sdkconfig that
-//                      moves Bluetooth / Wi-Fi / TCP buffers into PSRAM and
-//                      trims unused Bluetooth profiles (platformio.ini).
+// tight (37 KB free, 17 KB lowest). It built twice for the 2026-12-18 A/B
+// (stock vs tuned framework, docs/decisions.md D2); all envs now build on
+// the tuned framework (sdkconfig.board).
 //
 // What it does: amp off; joins Wi-Fi; opens TCP port 2324, where each
 // connection gets one status line (so a host can poll it and add network
@@ -71,11 +69,7 @@ void setup() {
     digitalWrite(kPinPaEnable, LOW);
     Serial.begin(115200);
     delay(500);
-#ifdef COEX_TUNED
-    Serial.println("\n=== coexspike (TUNED framework) ===");
-#else
-    Serial.println("\n=== coexspike (stock framework) ===");
-#endif
+    Serial.println("\n=== coexspike ===");
     heapLine("boot");
 
     WiFi.mode(WIFI_STA);

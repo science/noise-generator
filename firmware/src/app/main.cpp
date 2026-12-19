@@ -9,16 +9,22 @@
 //     Tone and volume persist in NVS (survive reboots and OTA updates).
 //   - Bluetooth link is kept up at all times, streaming silence when off,
 //     so the speaker stays awake (Q9). Reconnect retries never give up.
-//   - Wi-Fi is on-demand (Q7): at boot to set the clock, and once a day at
-//     15:00 for a resync while quiet. In the daytime, boot opens a 10-minute
-//     OTA window; KEY1 ends it early and starts the noise (user F8). At
-//     night, boot skips the window: noise first.
-//   - Wi-Fi and Bluetooth never run at the same time. v0.2.0 tried starting
-//     Bluetooth during the OTA window: free heap fell to 37 KB (min 17 KB),
-//     too close to a crash. So the window runs first, then Bluetooth. The
-//     library waits 10 s before its first connect, so after KEY1 closes the
-//     window, further KEY1 presses are ignored until sound starts (max 30 s);
-//     otherwise an impatient second press toggled it straight back off.
+//   - Wi-Fi comes up at boot (clock) and, since v0.4.0, STAYS UP alongside
+//     Bluetooth. That needs the tuned framework (sdkconfig.board, decisions
+//     D2 update 2026-12-18): stock, Wi-Fi + A2DP left 35 KB internal RAM at
+//     the lowest; tuned, 97 KB. If Wi-Fi is lost it reconnects by itself; if
+//     it never came up, a retry runs every 5 minutes.
+//   - In the daytime, boot opens a 10-minute OTA window first (Bluetooth
+//     starts after it); KEY1 ends it early and starts the noise (user F8).
+//     At night, boot skips the window: noise first. The library waits 10 s
+//     before its first connect, so after KEY1 closes the window, further
+//     KEY1 presses are ignored until sound starts (max 30 s); otherwise an
+//     impatient second press toggled it straight back off.
+//   - v0.4.0: a DS18B20 on IO22 (header) is read every 30 s, and port 80
+//     answers GET /status (JSON: bedside temperature, noise, Bluetooth,
+//     Wi-Fi, memory) and GET /log (the event log) to any caller. Home
+//     Assistant polls /status (decision D4, user 2026-12-18: HA pulls, the
+//     board never pushes; read-only, no credentials).
 //   - Hold KEY4 for 3 s (or send 'o' over serial): save settings, fade out,
 //     restart straight into the 10-minute OTA window at any time of day
 //     (v0.2.2). Needed because a night boot skips the window and Wi-Fi is
@@ -51,8 +57,11 @@
 #include <BluetoothA2DPSource.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <OneWire.h>
 #include <esp_attr.h>
 #include <esp_gap_bt_api.h>
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <stdarg.h>
@@ -63,9 +72,13 @@
 
 #include "bt_diag.h"
 #include "controller.h"
+#include "ds18b20.h"
+#include "http_tiny.h"
 #include "log_ring.h"
 #include "gain.h"
 #include "schedule.h"
+#include "status_json.h"
+#include "temp_tracker.h"
 #include "tone_engine.h"
 
 #ifndef BT_SINK_ADDR
@@ -81,7 +94,7 @@
 #error "OTA_PASSWORD missing: see firmware/.env.example"
 #endif
 
-#define FIRMWARE_VERSION "0.3.1"
+#define FIRMWARE_VERSION "0.4.0"
 
 namespace {
 
@@ -100,6 +113,12 @@ constexpr uint32_t kOtaHoldMs = 3000;                  // hold KEY4 this long ->
 constexpr uint16_t kLogPort = 2323;                    // update window: TCP log dump
 constexpr uint16_t kPageTimeoutSlots = 0x3000;         // 7.68 s (0.625 ms slots)
 constexpr uint32_t kScanEveryNoAnswers = 6;            // inquiry after this many no-answers
+constexpr int kPinOneWire = 22;                        // DS18B20 data (header IO22; also the user LED)
+constexpr uint32_t kTempEveryMs = 30000;               // one reading every 30 s
+constexpr uint32_t kTempConvertMs = 800;               // 12-bit conversion takes up to 750 ms
+constexpr uint16_t kHttpPort = 80;
+constexpr uint32_t kHttpDeadlineMs = 1000;             // a client gets 1 s to send its request
+constexpr uint32_t kWifiRetryMs = 5UL * 60UL * 1000UL; // if Wi-Fi never came up at boot
 const Window kNight{21 * 60, 9 * 60};
 
 struct Key {
@@ -492,12 +511,6 @@ bool wifiConnect(uint32_t timeoutMs) {
     return false;
 }
 
-void wifiOff() {
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
-    note("[wifi] off");
-}
-
 bool syncClock(uint32_t timeoutMs) {
     configTzTime(kPacificTz, "pool.ntp.org", "time.google.com");
     const uint32_t t0 = millis();
@@ -515,8 +528,9 @@ bool syncClock(uint32_t timeoutMs) {
     return false;
 }
 
-// Restart quietly to resync the clock (Wi-Fi and Bluetooth must not share
-// the heap). Only called while nothing is playing. Settings are saved first.
+// Restart quietly once a day: a clean slate, and a clock resync (SNTP also
+// resyncs on its own now that Wi-Fi stays up). Only called while nothing is
+// playing. Settings are saved first.
 void restartForResync(const char* why) {
     note("[time] %s: quiet restart to resync the clock", why);
     prefs.putInt("tone2", wantTone.load());
@@ -658,8 +672,8 @@ bool runOtaWindow() {
             lastNote = millis();
             Serial.printf("[ota] window: %lu min left | link=%s | heap %u KB (min %u)\n",
                           (unsigned long)((kOtaWindowMs - (millis() - t0)) / 60000 + 1),
-                          linkUp.load() ? "up" : "down", ESP.getFreeHeap() >> 10,
-                          ESP.getMinFreeHeap() >> 10);
+                          linkUp.load() ? "up" : "down", heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >> 10,
+                          heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) >> 10);
         }
         delay(5);
     }
@@ -667,6 +681,191 @@ bool runOtaWindow() {
     logServer.end();
     note("[ota] window closed");
     return false;
+}
+
+// --- Wi-Fi upkeep ---------------------------------------------------------------
+// After a successful connect the Wi-Fi driver reconnects on its own. This
+// covers the boot where Wi-Fi never came up: retry, non-blocking, every 5 min.
+void wifiTick(uint32_t now) {
+    static bool wasUp = false, everUp = false;
+    static uint32_t lastTry = 0;
+    static int nextSsid = 0;
+    const bool up = WiFi.status() == WL_CONNECTED;
+    if (up != wasUp) {
+        wasUp = up;
+        if (up) note("[wifi] up, ip %s, rssi %d", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+        else note("[wifi] down (the driver reconnects by itself)");
+    }
+    if (up) everUp = true;
+    // Once connected, the driver's auto-reconnect owns recovery; only a boot
+    // that never got Wi-Fi needs these retries.
+    if (up || everUp || now - lastTry < kWifiRetryMs) return;
+    lastTry = now;
+    const char* ssids[] = {WIFI_SSID, WIFI_SSID_FALLBACK};
+    const char* ssid = ssids[nextSsid];
+    nextSsid = (nextSsid + 1) % 2;
+    if (!ssid || !*ssid) return;
+    WiFi.mode(WIFI_STA);
+    WiFi.setHostname("bedroom-noise");
+    WiFi.begin(ssid, WIFI_PASSWORD);
+    note("[wifi] retrying (%s)", ssid == ssids[0] ? "primary" : "fallback");
+}
+
+// --- bedside temperature (DS18B20 on IO22) ---------------------------------------
+// Two steps so the loop never blocks for the 750 ms conversion: start a
+// conversion, come back 800 ms later for the result. One sensor on the bus,
+// so "skip ROM" addresses it. Only changes of outcome are logged.
+OneWire oneWire(kPinOneWire);
+TempTracker temps;
+
+void tempTick(uint32_t now) {
+    static bool converting = false;
+    static uint32_t phaseAt = 0;
+    static int lastLogged = -1;
+    if (!converting) {
+        if (temps.reads() > 0 && now - phaseAt < kTempEveryMs) return;
+        phaseAt = now;
+        if (!oneWire.reset()) {
+            temps.record({Ds18b20Status::NoDevice, 0}, now);
+        } else {
+            oneWire.skip();
+            oneWire.write(0x44, 0);  // convert T (sensor has its own VCC)
+            converting = true;
+            return;
+        }
+    } else {
+        if (now - phaseAt < kTempConvertMs) return;
+        converting = false;
+        phaseAt = now;
+        uint8_t pad[9];
+        memset(pad, 0xFF, sizeof pad);
+        if (oneWire.reset()) {
+            oneWire.skip();
+            oneWire.write(0xBE);  // read scratchpad
+            for (uint8_t& b : pad) b = oneWire.read();
+        }
+        temps.record(ds18b20Decode(pad), now);
+    }
+    const int st = static_cast<int>(temps.lastStatus());
+    if (st != lastLogged) {
+        lastLogged = st;
+        if (temps.lastStatus() == Ds18b20Status::Ok)
+            note("[temp] reading %.2f C (%.1f F)", temps.celsius(), celsiusToFahrenheit(temps.celsius()));
+        else
+            note("[temp] read failed: %s", ds18b20StatusName(temps.lastStatus()));
+    }
+}
+
+// --- HTTP: GET /status (JSON), GET /log (text), GET / ------------------------------
+WiFiServer httpServer(kHttpPort);
+char jsonBuf[1024];
+
+size_t buildStatus(uint32_t now) {
+    StatusSnapshot s{};
+    s.device = "bedroom-noise";
+    s.firmware = FIRMWARE_VERSION;
+    s.uptimeS = static_cast<uint32_t>(esp_timer_get_time() / 1000000LL);
+    s.tempHasValue = temps.hasValue();
+    s.tempC = temps.celsius();
+    s.tempAgeS = temps.ageMs(now) / 1000;
+    s.tempFresh = temps.fresh(now);
+    s.tempLastRead = temps.reads() ? ds18b20StatusName(temps.lastStatus()) : "not read yet";
+    s.tempReads = temps.reads();
+    s.tempFailures = temps.failures();
+    s.noiseState = controller ? controller->stateName() : "starting";
+    s.playing = wantPlaying.load();
+    s.tone = wantTone.load();
+    s.toneName = toneName(wantTone.load());
+    s.volume = wantVolume.load();
+    s.btConnected = linkUp.load();
+    s.btConnects = connects.load();
+    s.btDrops = disconnects.load();
+    s.wifiConnected = WiFi.status() == WL_CONNECTED;
+    s.wifiRssi = WiFi.RSSI();
+    s.internalFreeKb = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >> 10;
+    s.internalMinKb = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) >> 10;
+    s.psramFreeKb = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >> 10;
+    return statusJson(s, jsonBuf, sizeof jsonBuf);
+}
+
+void sendText(WiFiClient& c, int code, const char* type, const char* body, size_t len, bool head) {
+    char hdr[192];
+    const size_t n = httpHeader(code, type, len, hdr, sizeof hdr);
+    c.write(reinterpret_cast<const uint8_t*>(hdr), n);
+    if (!head && len) c.write(reinterpret_cast<const uint8_t*>(body), len);
+}
+
+// Reads the request line (truncated to 255 chars), discards the headers, and
+// answers. Never waits on a client for more than kHttpDeadlineMs in total.
+void serveClient(WiFiClient& c, uint32_t now) {
+    char line[256];
+    size_t n = 0;
+    bool gotLine = false, blank = false;
+    size_t headerLen = 0;
+    const uint32_t t0 = millis();
+    while (millis() - t0 < kHttpDeadlineMs && c.connected() && !blank) {
+        if (!c.available()) {
+            delay(1);
+            continue;
+        }
+        const int ch = c.read();
+        if (!gotLine) {
+            if (ch == '\n') gotLine = true;
+            else if (ch != '\r' && n < sizeof line - 1) line[n++] = static_cast<char>(ch);
+        } else if (ch == '\n') {
+            blank = headerLen == 0;
+            headerLen = 0;
+        } else if (ch != '\r') {
+            ++headerLen;
+        }
+    }
+    line[n] = 0;
+    const HttpRequest req = gotLine ? httpRoute(line) : HttpRequest{HttpRoute::BadRequest, false};
+    const int code = httpStatusCode(req.route);
+    switch (req.route) {
+        case HttpRoute::Status: {
+            const size_t len = buildStatus(now);
+            if (len) sendText(c, 200, "application/json", jsonBuf, len, req.head);
+            else sendText(c, 500, "text/plain", "status too large\n", 17, req.head);
+            break;
+        }
+        case HttpRoute::Log: {
+            size_t len = 0;
+            char* buf = copyLog(len);
+            if (buf) {
+                sendText(c, 200, "text/plain; charset=utf-8", buf, len, req.head);
+                free(buf);
+            } else {
+                sendText(c, 500, "text/plain", "no memory\n", 10, req.head);
+            }
+            break;
+        }
+        case HttpRoute::Index: {
+            static const char kIndex[] = "bedroom-noise " FIRMWARE_VERSION ": GET /status (JSON), GET /log (text)\n";
+            sendText(c, code, "text/plain", kIndex, sizeof kIndex - 1, req.head);
+            break;
+        }
+        default: {
+            char body[48];
+            const int m = snprintf(body, sizeof body, "%d %s\n", code, httpReason(code));
+            sendText(c, code, "text/plain", body, m, req.head);
+            break;
+        }
+    }
+    c.flush();
+    c.stop();
+}
+
+void httpTick(uint32_t now) {
+    static bool started = false;
+    if (WiFi.status() != WL_CONNECTED) return;
+    if (!started) {
+        httpServer.begin();
+        started = true;
+        note("[http] serving /status and /log on port %u", kHttpPort);
+    }
+    WiFiClient c = httpServer.accept();
+    if (c) serveClient(c, now);
 }
 
 // --- status --------------------------------------------------------------------
@@ -684,12 +883,20 @@ void printStatus() {
         strftime(clock, sizeof clock, "%a %H:%M:%S %Z", &lt);
     }
     Serial.printf("[status] v%s %s | %s%s | link=%s (connects %u, drops %u) | tone %d %s | "
-                  "vol %d%% | %.0f frames/s | heap %u KB (min %u)\n",
+                  "vol %d%% | %.0f frames/s | internal RAM %u KB (min %u) | wifi %s\n",
                   FIRMWARE_VERSION, clock, controller ? controller->stateName() : "-",
                   controller && controller->runMinutesLeft(now) ? " " : "",
                   linkUp.load() ? "up" : "down", connects.load(), disconnects.load(),
                   wantTone.load(), toneName(wantTone.load()), wantVolume.load(), rate,
-                  ESP.getFreeHeap() >> 10, ESP.getMinFreeHeap() >> 10);
+                  heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >> 10,
+                  heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) >> 10,
+                  WiFi.status() == WL_CONNECTED ? "up" : "down");
+    if (temps.hasValue())
+        Serial.printf("[status] bedside %.2f C, age %lu s, %s | reads %lu, failures %lu\n", temps.celsius(),
+                      (unsigned long)(temps.ageMs(now) / 1000), temps.fresh(now) ? "fresh" : "STALE",
+                      (unsigned long)temps.reads(), (unsigned long)temps.failures());
+    else
+        Serial.printf("[status] bedside: no reading (%s)\n", ds18b20StatusName(temps.lastStatus()));
     if (controller && controller->runMinutesLeft(now)) {
         Serial.printf("[status] daytime run: %u min left\n", controller->runMinutesLeft(now));
     }
@@ -725,7 +932,7 @@ void setup() {
     engine = ToneEngine(wantTone.load(), esp_random());
     gain.setVolume(wantVolume.load());
 
-    // 1. Clock (and maybe the OTA window) before Bluetooth: no radio sharing.
+    // 1. Clock (and maybe the OTA window) before Bluetooth. Wi-Fi then stays up.
     const bool wifi = wifiConnect(12000);
     if (wifi) syncClock(10000);
     timeKnown = clockValid();
@@ -749,7 +956,6 @@ void setup() {
     else if (wifi && night) note("[boot] night window: no OTA window, noise first");
     else if (wifi && softRestart) note("[boot] software restart: no OTA window");
     else if (otaRequested) note("[ota] window requested but Wi-Fi failed");
-    if (wifi) wifiOff();
 
     // 3. Controller, then Bluetooth.
     controller = new Controller(night, millis());
@@ -764,7 +970,8 @@ void setup() {
         note("[key] window closed; schedule already playing");
     }
     wantPlaying.store(controller->shouldPlay());
-    note("[boot] state: %s | heap before Bluetooth %u KB", controller->stateName(), ESP.getFreeHeap() >> 10);
+    note("[boot] state: %s | internal RAM before Bluetooth %u KB", controller->stateName(),
+         heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >> 10);
     startBluetooth();
 }
 
@@ -839,6 +1046,10 @@ void loop() {
     saveSettingsIfDue();
 
     markValidIfDue();
+
+    wifiTick(now);
+    tempTick(now);
+    httpTick(now);
 
     if (now - lastStatus >= 60000) {
         lastStatus = now;
