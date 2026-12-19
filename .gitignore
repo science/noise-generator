@@ -28,3 +28,5 @@ backup/*
 firmware/sdkconfig.defaults
 firmware/sdkconfig.*
 !firmware/sdkconfig.coex_tuned
+firmware/.dummy/
+firmware/managed_components/
