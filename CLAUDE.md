@@ -90,10 +90,12 @@ Public repo `science/noise-generator`, Apache-2.0.
   board had joined the upstairs AP (first match in channel order: -88 dBm,
   1 Mbps, 81% retries); it now scans all channels and takes the strongest,
   and landed on the downstairs AP at -56 dBm. After the reboot the speaker
-  gave 24 page no-answers (~4 min) before it connected: the speaker, not the
-  board, was unreachable. HA re-polls up to 3x after a failed poll. The DS18B20
+  gave 24 page no-answers (~4 min) before it connected: the speaker had
+  switched itself to AUX, and the user switched it back to Bluetooth. HA re-polls up to 3x after a failed poll. The DS18B20
   hangs free near the user's head; it settled at 62.7 F against a household
   thermometer's 63 F (an ice-point check is the proper calibration).
+  Probe 62.6 F vs the user's thermometer 63.5 F: user accepts it, no
+  calibration (2026-12-18). The user calls the project complete.
   **First overnight with Wi-Fi + A2DP together: check uptime, drops and the
   RAM low water in the morning before changing anything.**
 
@@ -197,6 +199,13 @@ regression test.
 - **Wi-Fi + A2DP coexistence works on the tuned framework** (2026-12-18,
   5.5 min bench run each way: no drops, 97 KB internal RAM minimum; stock
   dipped to 35 KB). An overnight soak in the bedroom is still owed (D2).
+- **The bedroom R2000DB leaves Bluetooth after a disconnect.** When the
+  link drops, the speaker switches to another input (AUX) after a timeout,
+  and then ignores the board's pages ("no answer") until someone switches it
+  back to Bluetooth by hand (user, 2026-12-18). So any board restart at
+  night (crash, OTA, KEY4) can leave the room silent. Keep restarts to
+  daytime, and treat "no answer from speaker" after a restart as "speaker
+  is on AUX" first.
 - **Header pins usable for add-ons:** IO21 (amp enable — leave it),
   IO22 (DS18B20 data), IO19, IO23, IO18, IO5. More in `docs/hardware.md`.
 - **Two micro-USB ports:** UART (data, `/dev/ttyUSB0`) and POWER (no data).
