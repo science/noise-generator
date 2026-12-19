@@ -94,7 +94,7 @@
 #error "OTA_PASSWORD missing: see firmware/.env.example"
 #endif
 
-#define FIRMWARE_VERSION "0.4.0"
+#define FIRMWARE_VERSION "0.4.1"
 
 namespace {
 
@@ -494,6 +494,14 @@ bool localMinuteOfDay(int& minute, int& hour, int& yday) {
 bool wifiConnect(uint32_t timeoutMs) {
     WiFi.mode(WIFI_STA);
     WiFi.setHostname("bedroom-noise");
+    // Join the STRONGEST access point with the name, not the first one found.
+    // The default scan stops at the first match in channel order, so in the
+    // bedroom it took the upstairs AP on channel 6 (-88 dBm, 1 Mbps, 81%
+    // retries) over the downstairs one on channel 11 (2026-12-18). These are
+    // kept in the driver config, so the later retries and reconnects use
+    // them too.
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
     const char* ssids[] = {WIFI_SSID, WIFI_SSID_FALLBACK};
     for (const char* ssid : ssids) {
         if (!ssid || !*ssid) continue;
@@ -501,7 +509,8 @@ bool wifiConnect(uint32_t timeoutMs) {
         const uint32_t t0 = millis();
         while (WiFi.status() != WL_CONNECTED && millis() - t0 < timeoutMs) delay(100);
         if (WiFi.status() == WL_CONNECTED) {
-            note("[wifi] connected, ip %s, rssi %d", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+            note("[wifi] connected, ip %s, rssi %d, ch %ld, ap %s", WiFi.localIP().toString().c_str(), WiFi.RSSI(),
+                 (long)WiFi.channel(), WiFi.BSSIDstr().c_str());
             Serial.printf("[wifi] ssid %s\n", ssid);
             return true;
         }
@@ -699,7 +708,9 @@ void wifiTick(uint32_t now) {
     const bool up = WiFi.status() == WL_CONNECTED;
     if (up != wasUp) {
         wasUp = up;
-        if (up) note("[wifi] up, ip %s, rssi %d", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+        if (up)
+            note("[wifi] up, ip %s, rssi %d, ch %ld, ap %s", WiFi.localIP().toString().c_str(), WiFi.RSSI(),
+                 (long)WiFi.channel(), WiFi.BSSIDstr().c_str());
         else note("[wifi] down (the driver reconnects by itself)");
     }
     if (up) everUp = true;
