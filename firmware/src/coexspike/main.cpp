@@ -9,7 +9,7 @@
 //
 // What it does: amp off; joins Wi-Fi; opens TCP port 2324, where each
 // connection gets one status line (so a host can poll it and add network
-// load); then starts A2DP to BT_SINK_ADDR (the DESK speaker in .env) and
+// load); then starts A2DP to BT_SINK_ADDR_DESK (.env; never the bedroom) and
 // streams pure SILENCE: every sample is zero. It never generates noise.
 // Prints the heap every 5 s: internal free / lowest-ever / largest block,
 // PSRAM free, plus link states.
@@ -18,6 +18,10 @@
 #include <BluetoothA2DPSource.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+
+#ifndef BT_SINK_ADDR_DESK
+#error "coexspike needs BT_SINK_ADDR_DESK in firmware/.env (the desk speaker)"
+#endif
 
 namespace {
 constexpr int kPinPaEnable = 21;
@@ -87,10 +91,11 @@ void setup() {
     statusServer.begin();
     heapLine("wifi up");
 
-    if (!parseAddr(BT_SINK_ADDR, sinkAddr)) {
-        Serial.println("[coex] BT_SINK_ADDR malformed — halting before Bluetooth");
+    if (!parseAddr(BT_SINK_ADDR_DESK, sinkAddr)) {
+        Serial.println("[coex] BT_SINK_ADDR_DESK malformed — halting before Bluetooth");
         while (true) delay(1000);
     }
+    Serial.printf("[a2dp] target %s (desk)\n", BT_SINK_ADDR_DESK);
     a2dp.set_local_name("noise-coexspike");
     a2dp.set_on_connection_state_changed(onConnectionState);
     a2dp.set_auto_reconnect(sinkAddr, 1000000);  // effectively never give up, as the app does
