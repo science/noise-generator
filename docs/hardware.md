@@ -176,6 +176,18 @@ removes the GPIO2 strapping-pin nuisance during USB flashing.
   IO15 switches OFF, GPIO15 is attached to nothing through this block. It is
   still a strapping pin: its level at reset decides whether the boot ROM
   prints its log.
+- **Pin headers, as read by the user on 2026-12-18 [confirmed by eye]:**
+  - One side: IO21, IO22, IO19, IO23, IO18, IO5 (numbered labels).
+  - Other side: GND, IO0 (the user read "io9, could be 6"; the listing says
+    IO0, and GPIO6-11 are the flash chip's pins and never broken out), RST,
+    TXD, RXD, 3V, 3V.
+  - A 4-pin JTAG header: MTDO, MTCK, MTDI, MTMS. On every ESP32 these are
+    fixed: MTDI = GPIO12 (strapping: flash voltage, never drive it),
+    MTCK = GPIO13 (KEY2), MTMS = GPIO14 (SD CLK), MTDO = GPIO15. The
+    `IO13 MTCK` / `IO15 MTDO` DIP switches connect GPIO13 / GPIO15 to it.
+  - The bedside DS18B20 (2026-12-18) uses 3V, GND and IO22. The spare pin,
+    if IO22's LED gets in the way, is GPIO15 on the JTAG header with the
+    `IO15 MTDO` switch ON.
 - **The 64 GB card from the old phone will be SDXC, formatted exFAT or as an
   Android "adopted" encrypted volume.** The Arduino SD_MMC library mounts FAT32
   reliably. exFAT depends on a FatFs build option we should not rely on. So:
